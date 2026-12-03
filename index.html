@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Auditoría de bolsillo · ISO 22301</title>
+  <meta name="description" content="Buscador para saber en qué numerales de la ISO 22301 apoyar un informe de auditoría de continuidad del negocio.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230f3b5f'/><circle cx='14' cy='14' r='7' fill='none' stroke='%2353d1b6' stroke-width='3'/><path d='M19 19l6 6' stroke='%2353d1b6' stroke-width='3' stroke-linecap='round'/></svg>">
+  <link rel="stylesheet" href="css/estilos.css">
+</head>
+<body>
+  <header class="cabecera">
+    <div class="envoltura cabecera__fila">
+      <div class="marca">
+        <span class="marca__logo" aria-hidden="true">
+          <svg viewBox="0 0 32 32"><circle cx="14" cy="14" r="7" fill="none" stroke="currentColor" stroke-width="3"/><path d="M19 19l6 6" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
+        </span>
+        <div>
+          <div class="marca__nombre">Auditoría de bolsillo</div>
+          <div class="marca__marco" id="marcoCodigo">—</div>
+        </div>
+      </div>
+      <nav class="pestanas" role="tablist" aria-label="Secciones">
+        <button class="pestana activa" role="tab" data-vista="buscar" aria-selected="true">Buscar</button>
+        <button class="pestana" role="tab" data-vista="norma" aria-selected="false">La norma</button>
+        <button class="pestana" role="tab" data-vista="glosario" aria-selected="false">Glosario</button>
+        <button class="pestana" role="tab" data-vista="informe" aria-selected="false">Mi informe <span class="contador" id="contadorInforme">0</span></button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="envoltura">
+    <!-- ============ BUSCAR ============ -->
+    <section class="vista activa" id="vista-buscar">
+      <div class="heroe">
+        <h1>¿Qué vas a auditar?</h1>
+        <p class="heroe__sub">Escribe un proceso o una palabra clave y te digo en qué numerales de la
+          <strong id="marcoNombreCorto">norma</strong> apoyar tu informe.</p>
+        <form class="buscador" id="formBuscar" autocomplete="off" role="search">
+          <svg class="buscador__icono" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M15.5 15.5l5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          <input id="q" type="search" placeholder="Ej.: inventario, respaldos, proveedor, simulacro, RTO…" aria-label="Palabra clave o proceso">
+          <button type="button" class="buscador__limpiar" id="limpiar" aria-label="Limpiar búsqueda" hidden>×</button>
+        </form>
+        <div class="sugerencias" id="sugerencias"></div>
+      </div>
+
+      <div class="filtros">
+        <div class="filtros__grupo">
+          <span class="filtros__titulo">Por proceso</span>
+          <div class="chips" id="chipsProcesos"></div>
+        </div>
+        <div class="filtros__grupo filtros__grupo--fila">
+          <label class="filtros__titulo" for="selCapitulo">Capítulo</label>
+          <select id="selCapitulo"></select>
+        </div>
+      </div>
+
+      <div class="resumen-resultados" id="resumenResultados" aria-live="polite"></div>
+      <div class="resultados" id="resultados"></div>
+    </section>
+
+    <!-- ============ LA NORMA ============ -->
+    <section class="vista" id="vista-norma">
+      <div class="ficha-norma">
+        <div class="ficha-norma__codigo" id="normaCodigo"></div>
+        <h2 id="normaNombre"></h2>
+        <p id="normaDescripcion"></p>
+        <p class="aviso" id="normaAviso"></p>
+      </div>
+      <div class="ciclo" aria-label="Ciclo PHVA de la norma">
+        <div class="ciclo__paso"><b>Planificar</b><span>Cap. 4, 5, 6 y 7</span></div>
+        <div class="ciclo__paso"><b>Hacer</b><span>Cap. 8 · Operación</span></div>
+        <div class="ciclo__paso"><b>Verificar</b><span>Cap. 9 · Desempeño</span></div>
+        <div class="ciclo__paso"><b>Actuar</b><span>Cap. 10 · Mejora</span></div>
+      </div>
+      <div id="indiceNorma" class="indice"></div>
+    </section>
+
+    <!-- ============ GLOSARIO ============ -->
+    <section class="vista" id="vista-glosario">
+      <h2 class="titulo-vista">Glosario de continuidad</h2>
+      <p class="texto-suave">Términos que conviene usar con precisión en el informe (numeral 3 de la norma, en palabras propias).</p>
+      <dl class="glosario" id="glosario"></dl>
+    </section>
+
+    <!-- ============ INFORME ============ -->
+    <section class="vista" id="vista-informe">
+      <div class="informe__cabecera">
+        <div>
+          <h2 class="titulo-vista">Mi informe de auditoría</h2>
+          <p class="texto-suave">Agrega numerales desde el buscador, califica cada uno y anota el hallazgo. Se guarda en este navegador.</p>
+        </div>
+        <div class="informe__acciones">
+          <button class="boton" id="btnImprimir">Imprimir / PDF</button>
+          <button class="boton boton--fantasma" id="btnCopiarInforme">Copiar texto</button>
+          <button class="boton boton--peligro" id="btnVaciar">Vaciar</button>
+        </div>
+      </div>
+      <div class="informe__datos">
+        <label>Organización auditada<input id="infEntidad" placeholder="Ej.: INALCA S.A."></label>
+        <label>Proceso auditado<input id="infProceso" placeholder="Ej.: Inventarios"></label>
+        <label>Auditor<input id="infAuditor" placeholder="Tu nombre"></label>
+        <label>Fecha<input id="infFecha" type="date"></label>
+      </div>
+      <div class="medidor" id="medidor"></div>
+      <div id="listaInforme"></div>
+    </section>
+  </main>
+
+  <footer class="pie">
+    <div class="envoltura">
+      <span id="pieAviso"></span>
+      <span>Parcial final · SEP077 Auditoría de Sistemas · 2026</span>
+    </div>
+  </footer>
+
+  <div class="toast" id="toast" role="status"></div>
+
+  <script src="datos/marco.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
