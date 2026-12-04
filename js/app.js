@@ -5,26 +5,19 @@
   const M = window.MARCO;
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
-  const CLAVE_ALMACEN = "auditoria-bolsillo:informe:v1";
-
-  const ESTADOS = [
-    { v: "pendiente", t: "Pendiente" },
-    { v: "cumple", t: "Cumple" },
-    { v: "parcial", t: "Parcial" },
-    { v: "nocumple", t: "No cumple" },
-    { v: "noaplica", t: "No aplica" }
-  ];
   const VACIAS = new Set(["de", "la", "el", "los", "las", "en", "y", "o", "a", "un", "una", "del", "al", "por", "para",
-    "con", "que", "se", "su", "sus", "es", "lo", "como", "mas", "sin", "sobre", "auditar", "auditoria", "proceso", "procesos"]);
-  const SUGERENCIAS = ["inventario", "respaldos", "proveedor", "nómina", "ransomware", "simulacro", "RTO", "comité de crisis", "pagos"];
+    "con", "que", "se", "su", "sus", "es", "lo", "como", "mas", "sin", "sobre", "auditar", "proceso", "procesos"]);
 
   /* ---------- utilidades ---------- */
   const norm = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").trim();
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const norma = (id) => M.normas.find((n) => n.id === id);
   const capitulo = (id) => M.capitulos.find((c) => c.id === id);
   const proceso = (id) => M.procesos.find((p) => p.id === id);
-  const porNumeral = (n) => M.entradas.find((e) => e.numeral === n);
+  const clave = (e) => e.norma + "-" + e.numeral;
+  const porClave = (k) => M.entradas.find((e) => clave(e) === k);
   const ordenNumeral = (a, b) => {
+    if (a.norma !== b.norma) return a.norma.localeCompare(b.norma);
     const x = a.numeral.split(".").map(Number), y = b.numeral.split(".").map(Number);
     for (let i = 0; i < Math.max(x.length, y.length); i++) {
       const d = (x[i] ?? -1) - (y[i] ?? -1);
@@ -50,7 +43,7 @@
       a.value = texto; document.body.appendChild(a); a.select();
       document.execCommand("copy"); a.remove();
     }
-    toast("Copiado al portapapeles");
+    toast("Ficha copiada al portapapeles");
   }
 
   /* ---------- índice de búsqueda ---------- */
@@ -62,25 +55,24 @@
     claves: e.claves.map(norm),
     titulo: norm(e.titulo),
     procesos: norm(e.procesos.map((p) => proceso(p)?.nombre || p).join(" ")),
-    aplica: norm(e.aplica),
-    resto: norm(e.evidencias.join(" ") + " " + e.preguntas.join(" "))
+    principal: norm(e.objetivo + " " + e.riesgo),
+    resto: norm(e.evidencias.join(" ") + " " + e.prueba)
   }));
 
   const raiz = (t) => (t.length > 4 ? t.replace(/(es|s)$/, "") : t);
   function contiene(texto, termino) {
     if (!termino) return false;
     if (termino.includes(" ")) return texto.includes(termino);
-    const r = raiz(termino);
-    return new RegExp("(^|[^a-z0-9])" + r.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).test(texto);
+    const r = raiz(termino).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp("(^|[^a-z0-9])" + r).test(texto);
   }
 
   function terminos(q) {
-    const nq = norm(q);
-    const base = nq.split(/[^a-z0-9.ñ]+/).filter((t) => t.length > 1 && !VACIAS.has(t));
+    const nq = norm(q).replace(/[()]/g, " ").replace(/\s+/g, " ").trim();
+    const base = nq.split(/[^a-z0-9.]+/).filter((t) => t.length > 1 && !VACIAS.has(t));
     const lista = [];
-    if (nq.includes(" ") && base.length > 1) lista.push({ t: nq, w: 1.5, orig: true }); // frase completa
+    if (nq.includes(" ") && base.length > 1) lista.push({ t: nq, w: 1.5, orig: true });
     base.forEach((t) => lista.push({ t, w: 1, orig: true }));
-    // sinónimos de cada palabra y de la frase
     [nq, ...base].forEach((t) => (SIN[t] || SIN[raiz(t)] || []).forEach((s) => {
       if (!lista.some((x) => x.t === s)) lista.push({ t: s, w: 0.5, orig: false });
     }));
@@ -94,7 +86,7 @@
       if (item.claves.some((c) => c === t || contiene(c, t))) s += 4;
       if (contiene(item.titulo, t)) s += 3;
       if (contiene(item.procesos, t)) s += 2;
-      if (contiene(item.aplica, t)) s += 1;
+      if (contiene(item.principal, t)) s += 1;
       if (contiene(item.resto, t)) s += 0.5;
       p += s * w;
     }
@@ -102,26 +94,12 @@
   }
 
   /* ---------- estado ---------- */
-  const estado = { q: "", proceso: "", capitulo: "" };
-  let informe = cargarInforme();
-
-  function cargarInforme() {
-    try {
-      const d = JSON.parse(localStorage.getItem(CLAVE_ALMACEN));
-      if (d && Array.isArray(d.items)) return d;
-    } catch (_) { /* almacenamiento no disponible */ }
-    return { datos: {}, items: [] };
-  }
-  function guardarInforme() {
-    try { localStorage.setItem(CLAVE_ALMACEN, JSON.stringify(informe)); } catch (_) { }
-    $("#contadorInforme").textContent = informe.items.length;
-  }
-  const enInforme = (n) => informe.items.some((i) => i.numeral === n);
+  const estado = { q: "", proceso: "", norma: "", capitulo: "" };
 
   /* ---------- búsqueda y resultados ---------- */
   function buscar() {
     const q = estado.q.trim();
-    let lista = [];
+    let lista;
     const esNumeral = /^\d+(\.\d+)*\.?$/.test(q);
 
     if (esNumeral) {
@@ -131,175 +109,126 @@
       const ts = terminos(q);
       lista = INDICE.map((i) => ({ ...i, p: puntuar(i, ts) })).filter((i) => i.p > 0)
         .sort((a, b) => b.p - a.p || ordenNumeral(a.e, b.e));
+      // se descartan coincidencias marginales (p. ej. «continuidad» aparece en casi todas las fichas)
+      const corte = (lista[0]?.p || 0) * 0.3;
+      lista = lista.filter((i) => i.p >= corte);
     } else {
       lista = INDICE.map((i) => ({ ...i, p: 0 }));
     }
     if (estado.proceso) lista = lista.filter((i) => i.e.procesos.includes(estado.proceso));
+    if (estado.norma) lista = lista.filter((i) => i.e.norma === estado.norma);
     if (estado.capitulo) lista = lista.filter((i) => i.e.capitulo === estado.capitulo);
+    $$(".nube__clave").forEach((b) => b.classList.toggle("activa", norm(b.dataset.clave) === norm(q)));
     pintarResultados(lista, q, esNumeral);
   }
 
   function resaltar(texto, q) {
-    let html = esc(texto);
+    const html = esc(texto);
     if (!q || /^\d/.test(q)) return html;
     const palabras = terminos(q).filter((x) => x.orig && !x.t.includes(" ")).map((x) => raiz(x.t));
     if (!palabras.length) return html;
-    // compara sin tildes: se construye un patrón tolerante a vocales acentuadas
     const tol = (w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
       .replace(/a/g, "[aá]").replace(/e/g, "[eé]").replace(/i/g, "[ií]").replace(/o/g, "[oó]").replace(/u/g, "[uúü]").replace(/n/g, "[nñ]");
-    const re = new RegExp("(" + palabras.map(tol).join("|") + ")([a-záéíóúñü]*)", "gi");
-    return html.replace(re, "<mark>$1$2</mark>");
+    const re = new RegExp("(^|[^\\wáéíóúñü])((?:" + palabras.map(tol).join("|") + ")[a-záéíóúñü]*)", "gi");
+    return html.replace(re, "$1<mark>$2</mark>");
   }
 
   function nivel(p, max) {
-    if (!max) return "";
     const r = p / max;
-    if (r >= 0.6) return '<span class="etiqueta" style="background:#0f3b5f;color:#fff">Muy relevante</span>';
-    if (r >= 0.3) return '<span class="etiqueta" style="background:#e3ecf5;color:#16507f">Relevante</span>';
-    return '<span class="etiqueta" style="background:#eef2f5;color:#44586a">Relacionado</span>';
+    if (r >= 0.6) return '<span class="relevancia relevancia--alta">Muy relevante</span>';
+    if (r >= 0.3) return '<span class="relevancia relevancia--media">Relevante</span>';
+    return '<span class="relevancia">Relacionado</span>';
+  }
+
+  function ficha({ e, p }, q, max, conRelevancia) {
+    const n = norma(e.norma);
+    return `<article class="tarjeta" id="f-${esc(clave(e))}">
+      <div class="tarjeta__lado">
+        <div class="tarjeta__numeral"><small>${esc(n.codigo.split(":")[0])}</small>${esc(e.numeral)}</div>
+        ${conRelevancia ? nivel(p, max) : ""}
+      </div>
+      <div class="tarjeta__cuerpo">
+        <div class="campo campo--norma"><span class="campo__n">1</span><div><b>Norma / Numeral</b>
+          <h3>${esc(n.codigo)} — ${esc(e.numeral)} ${resaltar(e.titulo, q)}</h3></div></div>
+        <div class="campo"><span class="campo__n">2</span><div><b>Objetivo de control</b><p>${resaltar(e.objetivo, q)}</p></div></div>
+        <div class="campo"><span class="campo__n">3</span><div><b>Evidencia esperada en auditoría</b>
+          <ul>${e.evidencias.map((x) => `<li>${resaltar(x, q)}</li>`).join("")}</ul></div></div>
+        <div class="campo"><span class="campo__n">4</span><div><b>Prueba / técnica recomendada</b><p>${resaltar(e.prueba, q)}</p></div></div>
+        <div class="campo campo--riesgo"><span class="campo__n">5</span><div><b>Riesgo asociado</b><p>${resaltar(e.riesgo, q)}</p></div></div>
+        <div class="tarjeta__pie">
+          <div class="etiquetas">${e.procesos.map((id) => `<span class="etiqueta">${proceso(id).icono} ${esc(proceso(id).nombre)}</span>`).join("")}</div>
+          <button class="boton boton--fantasma" data-copiar="${esc(clave(e))}">Copiar ficha</button>
+        </div>
+      </div>
+    </article>`;
   }
 
   function pintarResultados(lista, q, esNumeral) {
     const caja = $("#resultados");
     const resumen = $("#resumenResultados");
     const filtros = [estado.proceso && "proceso «" + proceso(estado.proceso).nombre + "»",
-      estado.capitulo && "capítulo " + estado.capitulo].filter(Boolean).join(" y ");
+      estado.norma && norma(estado.norma).codigo,
+      estado.capitulo && "capítulo " + capitulo(estado.capitulo).num].filter(Boolean).join(" · ");
 
     if (!lista.length) {
       resumen.innerHTML = "";
-      caja.innerHTML = `<div class="vacio"><b>No encontré apartados para «${esc(q)}»${filtros ? " con " + esc(filtros) : ""}.</b><br>
-        Prueba con otra palabra (por ejemplo <i>respaldo</i>, <i>proveedor</i>, <i>BIA</i>) o quita los filtros.</div>`;
+      caja.innerHTML = `<div class="vacio"><b>No encontré fichas para «${esc(q)}»${filtros ? " con " + esc(filtros) : ""}.</b><br>
+        Prueba con una palabra del índice (por ejemplo <i>respaldos</i>, <i>proveedores</i>, <i>BIA</i>) o quita los filtros.</div>`;
       return;
     }
-    const max = Math.max(...lista.map((i) => i.p));
+    const max = Math.max(...lista.map((i) => i.p)) || 1;
     resumen.innerHTML = q
-      ? `<b>${lista.length}</b> ${lista.length === 1 ? "apartado" : "apartados"} de la ${esc(M.codigo)} para «<b>${esc(q)}</b>»${filtros ? " · " + esc(filtros) : ""}${esNumeral ? "" : " · ordenados por relevancia"}`
-      : `Mostrando <b>${lista.length}</b> apartados${filtros ? " · " + esc(filtros) : " de la " + esc(M.codigo)}. Escribe arriba para filtrar por palabra clave.`;
-
-    caja.innerHTML = lista.map(({ e, p }) => {
-      const cap = capitulo(e.capitulo);
-      const agregado = enInforme(e.numeral);
-      return `<article class="tarjeta" id="n-${e.numeral}">
-        <div class="tarjeta__numeral"><small>Numeral</small>${esc(e.numeral)}</div>
-        <div class="tarjeta__cap">Cap. ${esc(cap.id)} · ${esc(cap.titulo)}</div>
-        <h3>${resaltar(e.titulo, q)}</h3>
-        <p class="tarjeta__aplica"><b>Para qué aplica:</b> ${resaltar(e.aplica, q)}</p>
-        <div class="tarjeta__extra">
-          <details>
-            <summary>Qué pedir como evidencia y qué preguntar</summary>
-            <div class="columnas">
-              <div><h4>Evidencia sugerida</h4><ul>${e.evidencias.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>
-              <div><h4>Preguntas de auditoría</h4><ul>${e.preguntas.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>
-            </div>
-          </details>
-          <div class="etiquetas">${q && !esNumeral ? nivel(p, max) : ""}${e.procesos.map((id) => `<span class="etiqueta">${proceso(id).icono} ${esc(proceso(id).nombre)}</span>`).join("")}</div>
-          <div class="tarjeta__botones">
-            <button class="boton ${agregado ? "boton--ok" : ""}" data-agregar="${e.numeral}">${agregado ? "✓ En mi informe" : "+ Agregar al informe"}</button>
-            <button class="boton boton--fantasma" data-copiar="${e.numeral}">Copiar cita</button>
-          </div>
-        </div>
-      </article>`;
-    }).join("");
+      ? `<b>${lista.length}</b> ${lista.length === 1 ? "ficha" : "fichas"} para «<b>${esc(q)}</b>»${filtros ? " · " + esc(filtros) : ""}${esNumeral ? "" : " · ordenadas por relevancia"}`
+      : `Mostrando las <b>${lista.length}</b> fichas${filtros ? " · " + esc(filtros) : ""}. Escribe arriba o elige una palabra del índice.`;
+    caja.innerHTML = lista.map((i) => ficha(i, q, max, q && !esNumeral)).join("");
   }
 
-  const cita = (e) => `${M.codigo}, numeral ${e.numeral} «${e.titulo}»: ${e.aplica}`;
+  const textoFicha = (e) => [
+    `${norma(e.norma).codigo} — ${e.numeral} ${e.titulo}`,
+    `Objetivo de control: ${e.objetivo}`,
+    `Evidencia esperada: ${e.evidencias.join("; ")}`,
+    `Prueba / técnica: ${e.prueba}`,
+    `Riesgo asociado: ${e.riesgo}`
+  ].join("\n");
 
   /* ---------- vistas ---------- */
   function mostrarVista(v) {
     $$(".pestana").forEach((b) => { const on = b.dataset.vista === v; b.classList.toggle("activa", on); b.setAttribute("aria-selected", on); });
     $$(".vista").forEach((s) => s.classList.toggle("activa", s.id === "vista-" + v));
-    if (v === "informe") pintarInforme();
     window.scrollTo({ top: 0 });
   }
 
   function pintarNorma() {
-    $("#normaCodigo").textContent = M.codigo;
-    $("#normaNombre").textContent = M.nombre;
+    $("#normaCodigo").textContent = M.normas.map((n) => n.codigo).join(" · ");
+    $("#normaNombre").textContent = M.corto;
     $("#normaDescripcion").textContent = M.descripcion;
     $("#normaAviso").textContent = M.aviso;
-    $("#indiceNorma").innerHTML = M.capitulos.map((c) => {
-      const items = M.entradas.filter((e) => e.capitulo === c.id);
-      return `<div class="indice__cap"><h3><span>${esc(c.id)}</span>${esc(c.titulo)}</h3><ul>
-        ${items.map((e) => `<li><button data-ir="${e.numeral}"><b>${esc(e.numeral)}</b>${esc(e.titulo)}</button></li>`).join("")}
-      </ul></div>`;
-    }).join("");
+    $("#indiceNorma").innerHTML = M.normas.map((n) => `
+      <h2 class="titulo-vista titulo-norma">${esc(n.codigo)} <span>${esc(n.titulo)}</span></h2>
+      <div class="indice">${M.capitulos.filter((c) => c.norma === n.id).map((c) => {
+        const items = M.entradas.filter((e) => e.capitulo === c.id);
+        return `<div class="indice__cap"><h3><span>${esc(c.num)}</span>${esc(c.titulo)}</h3><ul>
+          ${items.map((e) => `<li><button data-ir="${esc(clave(e))}"><b>${esc(e.numeral)}</b>${esc(e.titulo)}</button></li>`).join("")}
+        </ul></div>`;
+      }).join("")}</div>`).join("");
   }
 
   function pintarGlosario() {
     $("#glosario").innerHTML = M.glosario.map((g) => `<div><dt>${esc(g.termino)}</dt><dd>${esc(g.definicion)}</dd></div>`).join("");
   }
 
-  /* ---------- informe ---------- */
-  function pintarInforme() {
-    ["Entidad", "Proceso", "Auditor", "Fecha"].forEach((k) => { $("#inf" + k).value = informe.datos[k] || ""; });
-    const caja = $("#listaInforme");
-    const cuenta = { pendiente: 0, cumple: 0, parcial: 0, nocumple: 0, noaplica: 0 };
-    informe.items.forEach((i) => { cuenta[i.estado] = (cuenta[i.estado] || 0) + 1; });
-    const evaluados = cuenta.cumple + cuenta.parcial + cuenta.nocumple;
-    const pct = evaluados ? Math.round(((cuenta.cumple + cuenta.parcial * 0.5) / evaluados) * 100) : null;
-    let veredicto = "Sin evaluar";
-    if (pct !== null) veredicto = pct >= 85 ? "Conforme" : pct >= 60 ? "Conforme con observaciones" : "No conforme: requiere plan de mejora";
-
-    $("#medidor").innerHTML = informe.items.length ? `
-      <div class="medidor__item cumple"><b>${cuenta.cumple}</b><span>Cumple</span></div>
-      <div class="medidor__item parcial"><b>${cuenta.parcial}</b><span>Parcial</span></div>
-      <div class="medidor__item nocumple"><b>${cuenta.nocumple}</b><span>No cumple</span></div>
-      <div class="medidor__item"><b>${cuenta.noaplica}</b><span>No aplica</span></div>
-      <div class="medidor__item"><b>${cuenta.pendiente}</b><span>Pendiente</span></div>
-      <div class="medidor__resultado">
-        <div><b>${pct === null ? "—" : pct + " %"}</b> de cumplimiento · <b>${veredicto}</b></div>
-        <div class="barra" aria-hidden="true">
-          <i style="width:${evaluados ? (cuenta.cumple / evaluados) * 100 : 0}%;background:var(--menta)"></i>
-          <i style="width:${evaluados ? (cuenta.parcial / evaluados) * 100 : 0}%;background:var(--ambar)"></i>
-          <i style="width:${evaluados ? (cuenta.nocumple / evaluados) * 100 : 0}%;background:var(--rojo)"></i>
-        </div>
-      </div>` : "";
-
-    if (!informe.items.length) {
-      caja.innerHTML = `<div class="vacio"><b>Tu informe está vacío.</b><br>Busca un proceso en «Buscar» y pulsa <i>+ Agregar al informe</i> en los numerales que vas a usar.</div>`;
-      return;
-    }
-    caja.innerHTML = informe.items.map((i, idx) => {
-      const e = porNumeral(i.numeral);
-      if (!e) return "";
-      return `<div class="item-informe" data-estado="${i.estado}" data-idx="${idx}">
-        <div class="item-informe__fila">
-          <h3><span>${esc(e.numeral)}</span>${esc(e.titulo)}</h3>
-          <div class="estados">${ESTADOS.map((s) => `<button class="estado ${i.estado === s.v ? "sel" : ""}" data-v="${s.v}">${s.t}</button>`).join("")}</div>
-        </div>
-        <textarea placeholder="Hallazgo, evidencia revisada o recomendación…" data-nota>${esc(i.nota || "")}</textarea>
-        <div class="item-informe__pie"><span>${esc(e.aplica.split(". ")[0])}.</span><button class="quitar" data-quitar>Quitar</button></div>
-      </div>`;
-    }).join("");
+  function pintarNube() {
+    $("#totalClaves").textContent = "(" + M.palabrasClave.length + ")";
+    $("#nube").innerHTML = M.palabrasClave.map((k) => `<button class="nube__clave" data-clave="${esc(k)}">${esc(k)}</button>`).join("");
   }
 
-  function textoInforme() {
-    const d = informe.datos;
-    const et = Object.fromEntries(ESTADOS.map((s) => [s.v, s.t]));
-    const lineas = [
-      "INFORME DE AUDITORÍA — Referencias normativas (" + M.codigo + ")",
-      d.Entidad ? "Organización: " + d.Entidad : "",
-      d.Proceso ? "Proceso: " + d.Proceso : "",
-      d.Auditor ? "Auditor: " + d.Auditor : "",
-      d.Fecha ? "Fecha: " + d.Fecha : "",
-      ""
-    ].filter((x, i) => x || i === 5);
-    informe.items.forEach((i) => {
-      const e = porNumeral(i.numeral);
-      lineas.push(`• Numeral ${e.numeral} — ${e.titulo} [${et[i.estado]}]`);
-      lineas.push("  Criterio: " + e.aplica);
-      if (i.nota) lineas.push("  Hallazgo: " + i.nota);
-      lineas.push("");
-    });
-    return lineas.join("\n");
-  }
-
-  function alternarInforme(numeral) {
-    const idx = informe.items.findIndex((i) => i.numeral === numeral);
-    if (idx >= 0) { informe.items.splice(idx, 1); toast("Quitado del informe"); }
-    else { informe.items.push({ numeral, estado: "pendiente", nota: "" }); toast("Numeral " + numeral + " agregado a tu informe"); }
-    informe.items.sort((a, b) => ordenNumeral(a, b));
-    guardarInforme();
+  function pintarCapitulos() {
+    const caps = M.capitulos.filter((c) => !estado.norma || c.norma === estado.norma);
+    $("#selCapitulo").innerHTML = '<option value="">Todos</option>' + M.normas
+      .filter((n) => !estado.norma || n.id === estado.norma)
+      .map((n) => `<optgroup label="${esc(n.codigo)}">${caps.filter((c) => c.norma === n.id)
+        .map((c) => `<option value="${c.id}">${esc(c.num)} · ${esc(c.titulo)}</option>`).join("")}</optgroup>`).join("");
+    $("#selCapitulo").value = estado.capitulo;
   }
 
   /* ---------- eventos ---------- */
@@ -307,73 +236,55 @@
     estado.q = q;
     $("#q").value = q;
     $("#limpiar").hidden = !q;
-    const h = q ? "#q=" + encodeURIComponent(q) : " ";
-    history.replaceState(null, "", h.trim() || location.pathname + location.search);
+    history.replaceState(null, "", q ? "#q=" + encodeURIComponent(q) : location.pathname + location.search);
     buscar();
     if (foco) $("#q").focus();
   }
 
+  function limpiarFiltros() {
+    estado.proceso = ""; estado.norma = ""; estado.capitulo = "";
+    $$(".chip").forEach((c) => c.classList.remove("activo"));
+    $("#selNorma").value = "";
+    pintarCapitulos();
+  }
+
   function iniciar() {
-    document.title = "Auditoría de bolsillo · " + M.codigo;
-    $("#marcoCodigo").textContent = M.codigo + " · " + M.corto;
-    $("#marcoNombreCorto").textContent = M.codigo;
+    $("#marcoCodigo").textContent = M.normas.map((n) => n.codigo).join(" · ");
     $("#pieAviso").textContent = M.aviso;
-
     $("#chipsProcesos").innerHTML = M.procesos.map((p) => `<button class="chip" data-proceso="${p.id}">${p.icono} ${esc(p.nombre)}</button>`).join("");
-    $("#selCapitulo").innerHTML = '<option value="">Todos los capítulos</option>' +
-      M.capitulos.map((c) => `<option value="${c.id}">${c.id} · ${esc(c.titulo)}</option>`).join("");
-    $("#sugerencias").innerHTML = "Prueba: " + SUGERENCIAS.map((s) => `<button data-sug="${esc(s)}">${esc(s)}</button>`).join("");
-
+    $("#selNorma").innerHTML = '<option value="">Ambas normas</option>' + M.normas.map((n) => `<option value="${n.id}">${esc(n.codigo)}</option>`).join("");
+    pintarCapitulos();
+    pintarNube();
     pintarNorma();
     pintarGlosario();
-    guardarInforme();
 
     let espera;
     $("#q").addEventListener("input", (ev) => { clearTimeout(espera); espera = setTimeout(() => fijarConsulta(ev.target.value), 120); });
     $("#formBuscar").addEventListener("submit", (ev) => { ev.preventDefault(); fijarConsulta($("#q").value); });
     $("#limpiar").addEventListener("click", () => fijarConsulta("", { foco: true }));
+    $("#selNorma").addEventListener("change", (ev) => { estado.norma = ev.target.value; estado.capitulo = ""; pintarCapitulos(); buscar(); });
     $("#selCapitulo").addEventListener("change", (ev) => { estado.capitulo = ev.target.value; buscar(); });
 
     document.addEventListener("click", (ev) => {
       const b = ev.target.closest("button");
       if (!b) return;
       if (b.dataset.vista) return mostrarVista(b.dataset.vista);
-      if (b.dataset.sug) return fijarConsulta(b.dataset.sug);
+      if (b.dataset.clave) {
+        fijarConsulta(b.dataset.clave);
+        return $("#resumenResultados").scrollIntoView({ behavior: "smooth", block: "start" });
+      }
       if (b.dataset.proceso !== undefined) {
         estado.proceso = estado.proceso === b.dataset.proceso ? "" : b.dataset.proceso;
         $$(".chip").forEach((c) => c.classList.toggle("activo", c.dataset.proceso === estado.proceso));
         return buscar();
       }
-      if (b.dataset.agregar) { alternarInforme(b.dataset.agregar); return buscar(); }
-      if (b.dataset.copiar) return copiar(cita(porNumeral(b.dataset.copiar)));
+      if (b.dataset.copiar) return copiar(textoFicha(porClave(b.dataset.copiar)));
       if (b.dataset.ir) {
-        estado.proceso = ""; estado.capitulo = "";
-        $$(".chip").forEach((c) => c.classList.remove("activo"));
-        $("#selCapitulo").value = "";
+        const e = porClave(b.dataset.ir);
+        limpiarFiltros();
+        estado.norma = e.norma; $("#selNorma").value = e.norma; pintarCapitulos();
         mostrarVista("buscar");
-        return fijarConsulta(b.dataset.ir);
-      }
-      const item = b.closest(".item-informe");
-      if (item) {
-        const i = informe.items[+item.dataset.idx];
-        if (b.dataset.v) { i.estado = b.dataset.v; guardarInforme(); return pintarInforme(); }
-        if (b.hasAttribute("data-quitar")) { informe.items.splice(+item.dataset.idx, 1); guardarInforme(); return pintarInforme(); }
-      }
-    });
-
-    $("#listaInforme").addEventListener("input", (ev) => {
-      if (!ev.target.matches("[data-nota]")) return;
-      informe.items[+ev.target.closest(".item-informe").dataset.idx].nota = ev.target.value;
-      guardarInforme();
-    });
-    ["Entidad", "Proceso", "Auditor", "Fecha"].forEach((k) => $("#inf" + k).addEventListener("input", (ev) => {
-      informe.datos[k] = ev.target.value; guardarInforme();
-    }));
-    $("#btnImprimir").addEventListener("click", () => window.print());
-    $("#btnCopiarInforme").addEventListener("click", () => copiar(textoInforme()));
-    $("#btnVaciar").addEventListener("click", () => {
-      if (!informe.items.length || confirm("¿Vaciar el informe? Se borran los numerales y las notas guardadas.")) {
-        informe = { datos: {}, items: [] }; guardarInforme(); pintarInforme();
+        return fijarConsulta(e.numeral);
       }
     });
 
